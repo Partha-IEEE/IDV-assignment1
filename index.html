@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Readings — data.gov.sg (D3.js, Themed)</title>
+  <style>
+    :root{
+      --bg:#e8f1f2;        /* page background */
+      --ink:#0b1320;       /* body text */
+      --card:#0e1117;      /* dark card/table */
+      --muted:#94a3b8;
+      --line:#222733;      /* border lines */
+      --thead:#111827;     /* header row */
+      --thead-ink:#e5e7eb; /* header text */
+      --cell:#0f172a;      /* odd row */
+      --cell-alt:#111827;  /* even row */
+    }
+    html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif}
+    header{padding:2rem 1rem}
+    .wrap{max-width:1100px;margin:0 auto;padding:0 1rem}
+    .lead{color:#475569}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 16px rgba(2,6,23,.25);margin:1rem 0}
+    .bar{background:var(--thead);color:var(--thead-ink);padding:.75rem 1rem;display:flex;align-items:center;justify-content:space-between;font-weight:700}
+    .stamp{font-weight:600}
+    #error{color:#f87171;font-weight:700;padding:1rem}
+    table{width:100%;border-collapse:separate;border-spacing:0}
+    caption{caption-side:top;background:var(--thead);color:var(--thead-ink);font-weight:700;padding:.6rem 1rem;text-align:center}
+    thead th{position:sticky;top:0;background:var(--thead);color:var(--thead-ink);border-bottom:1px solid var(--line)}
+    th,td{padding:.72rem .75rem;border-bottom:1px solid var(--line);text-align:center;font-variant-numeric:tabular-nums;color:#d1d5db}
+    tbody tr:nth-child(odd) td{background:var(--cell)}
+    tbody tr:nth-child(even) td{background:var(--cell-alt)}
+    th:first-child,td:first-child{text-align:left}
+    th:first-child{width:24%}
+    .reading{font-weight:600;color:#e2e8f0}
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <h1>Assignment 1 — PSI Table (D3.js)</h1>
+    <p class="lead">Extra Challenge met: themed table + timestamp.</p>
+  </header>
+
+  <main class="wrap">
+    <section class="card">
+      <div class="bar">
+        <span>Singapore PSI Realtime Readings</span>
+        <span id="stamp" class="stamp">Loading…</span>
+      </div>
+      <div id="table"></div>
+      <div id="error" role="alert" aria-live="assertive"></div>
+    </section>
+  </main>
+
+  <!-- D3.js v7 -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script>
+    const API = "https://api.data.gov.sg/v1/environment/psi";
+    const ORDER = [
+      "o3_sub_index",
+      "pm10_twenty_four_hourly",
+      "pm10_sub_index",
+      "co_sub_index",
+      "pm25_twenty_four_hourly",
+      "so2_sub_index",
+      "co_eight_hour_max",
+      "no2_one_hour_max",
+      "so2_twenty_four_hourly",
+      "pm25_sub_index",
+      "psi_twenty_four_hourly",
+      "o3_eight_hour_max"
+    ];
+    const LABELS = Object.fromEntries(ORDER.map(k => [k, k])); // keep raw keys as labels
+
+    const stampSel = d3.select("#stamp");
+    const errorSel = d3.select("#error");
+    const tableRoot = d3.select("#table");
+
+    async function init() {
+      try {
+        errorSel.text("");
+        const data = await d3.json(API, { cache: "no-store" });
+        const item = (data && data.items && data.items[0]) || null;
+        if (!item) throw new Error("No items in API response.");
+
+        // Timestamp
+        const updatedISO = item.update_timestamp || item.timestamp || null;
+        if (updatedISO) {
+          const when = new Date(updatedISO);
+          const fmt = { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' };
+          stampSel.text("Updated: " + when.toLocaleString(undefined, fmt));
+        } else {
+          stampSel.text("Updated: —");
+        }
+
+        // Readings
+        const readings = item.readings;
+        if (!readings) throw new Error("No 'readings' in item.");
+
+        // Determine regions (columns) from the first available reading object
+        const firstKey = ORDER.find(k => readings[k]);
+        if (!firstKey) throw new Error("No expected reading keys found.");
+        const regions = Object.keys(readings[firstKey]); // national, central, west, east, north, south
+
+        // Build table with D3
+        const table = tableRoot.append("table");
+        if (updatedISO) {
+          const dt = new Date(updatedISO);
+          const fmt2 = { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' };
+          table.append("caption").text("Last updated " + dt.toLocaleString(undefined, fmt2));
+        }
+
+        const thead = table.append("thead");
+        const headerRow = thead.append("tr");
+        headerRow.append("th").text("Metric");
+        headerRow.selectAll("th.region")
+          .data(regions)
+          .enter()
+          .append("th")
+          .attr("class", "region")
+          .text(d => d.charAt(0).toUpperCase() + d.slice(1));
+
+        const tbody = table.append("tbody");
+        const rows = tbody.selectAll("tr")
+          .data(ORDER)
+          .enter()
+          .append("tr");
+
+        rows.append("td")
+          .attr("class", "reading")
+          .text(k => LABELS[k] || k);
+
+        rows.selectAll("td.val")
+          .data(k => regions.map(r => ({ key:k, region:r, value:(readings[k]||{})[r] })))
+          .enter()
+          .append("td")
+          .attr("class", "val")
+          .text(d => (d.value === null || d.value === undefined) ? "—" : d.value);
+      } catch (e) {
+        tableRoot.html("");
+        errorSel.text(e.message || String(e));
+        console.error(e);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
